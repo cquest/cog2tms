@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, FileResponse, Response
+from fastapi.responses import JSONResponse, FileResponse, Response, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from PIL import Image
 
@@ -21,6 +21,10 @@ from .httprange import (CogChanged, CogFetch, CogNotFound, CogRedirect,
                         forget, last_modified, revalidate)
 from .security import check_url
 from .tiles import EmptyTile, MissingRescale, web_bbox_lonlat
+
+import os
+from urllib.parse import quote
+from .security import check_url, is_local, resolve_local
 
 app = FastAPI(
     title="cog2tms", version=version,
@@ -187,9 +191,17 @@ def _guard(u: str):
     except ValueError as e:
         raise HTTPException(400, str(e))
 
+def _canon(u: str) -> str:
+    """Clé unique pour le cache, le pool et la purge : l'URL, ou le chemin réel."""
+    if not is_local(u):
+        _guard(u)
+        return u
+    try:
+        return resolve_local(u)
+    except ValueError:
+        raise HTTPException(404, "COG not found")  # identique pour absent / hors racine
 
 async def _open(u: str):
-    _guard(u)
     for attempt in (0, 1):
         try:
             return await pool.get(u)
@@ -216,7 +228,8 @@ async def _open(u: str):
 async def footprint(z: int, x: int, y: int,
                     u: str = Query(..., description="COG url (http/https)")):
     """Remote COG footprint as a lon/lat geojson polygon (debug helper)."""
-    cog = await _open(u)
+    src = _canon(u)
+    cog = await _open(src)
     ring = cog.footprint_lonlat()
     return JSONResponse({"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [ring]},
                          "properties": {"crs": cog.crs_name, "url": u}})
@@ -240,7 +253,7 @@ async def tile(z: int, x: int, y: int,
                blackmax: str | None = Query(None, description="pixels whose brightest band is at or "
                                                               "below this become no-coverage; default "
                                                               "20, -1 disables"),
-               size: int = Query(512, description="tile edge in pixels, "
+               size: int = Query(256, description="tile edge in pixels, "
                                                   "128..1024, multiple of 16"),
                request: Request = None):
     """One tile of the COG: a square image in the requested format and size,
@@ -261,11 +274,11 @@ async def tile(z: int, x: int, y: int,
     if format == "auto":
         format = "webp" if _accepts_webp(request.headers.get("accept", "")) else "png"
     key = f"{u}|{z}|{x}|{y}|{format}|{quality}|{size}|{bidx}|{rescale}|{blackmax}"
-    _guard(u)  # also enforced on cache hits: a host taken out of the allowlist
+    src = _canon(u) # also enforced on cache hits: a host taken out of the allowlist
     # must stop being served, even from the encoded-tile cache
     # at most one 1-byte If-Range probe per VALIDATE_TTL and per COG: it drops
     # cached tiles and the open reader when the file was replaced under the URL
-    await _revalidate(u)
+    await _revalidate(src)
     blob = _tiles_cache.get(key)
     if blob is None:
         # single-flight: concurrent requests for the same tile render it once
@@ -274,7 +287,7 @@ async def tile(z: int, x: int, y: int,
             async with lock:
                 blob = _tiles_cache.get(key)
                 if blob is None:
-                    blob = await _render_tile(u, z, x, y, format, quality, size,
+                    blob = await _render_tile(src, z, x, y, format, quality, size,
                                               bidx, rescale, blackmax)
                     if config.TILE_CACHE:
                         _tiles_cache[key] = blob
@@ -285,13 +298,15 @@ async def tile(z: int, x: int, y: int,
     return Response(blob, media_type=MIME[format], headers=CACHE)
 
 
-async def _revalidate(u: str):
-    """Never raises: a replaced COG evicts its own caches, upstream trouble is
-    ignored so already-encoded tiles keep being served (stale-while-error)."""
+async def _revalidate(key: str):
     try:
-        await asyncio.to_thread(revalidate, u)
+        if is_local(key):
+            if await asyncio.to_thread(pool.is_stale, key):
+                _purge(key)
+            return
+        await asyncio.to_thread(revalidate, key)
     except CogChanged:
-        _purge(u)
+        _purge(key)
     except (CogNotFound, CogFetch):
         pass
 
@@ -376,7 +391,8 @@ def _encode(rgb: np.ndarray, valid: np.ndarray, fmt: str, quality: int) -> bytes
                           "content": {"application/json": {}}}, **_ERRORS})
 async def tilejson(u: str = Query(..., description="COG url (http/https)")):
     """Returns the TileJSON describing the remote transformed COG."""
-    cog = await _open(u)
+    src = _canon(u)
+    cog = await _open(src)
     bbox = web_bbox_lonlat(cog.web_bbox())
     gsd = cog.psx * cog.unit_m
     last = cog.own_last  # the file's pyramid: a pooled reader may already derive more
@@ -403,7 +419,7 @@ async def tilejson(u: str = Query(..., description="COG url (http/https)")):
         "tilejson": "2.2.0", "name": "cog2tms", "scheme": "xyz",
         # minzoom/maxzoom are computed on a 256 px grid: pin the size so the
         # advertised zooms mean what TileJSON says
-        "tiles": [f"/c2t/{{z}}/{{x}}/{{y}}?u={u}&size={_TMS_SIZE}"],
+        "tiles": [f"/c2t/{{z}}/{{x}}/{{y}}?u={quote(u, safe='')}&size=256"],
         "bbox": [round(v, 6) for v in bbox],
         "minzoom": max(0, min(config.MAX_ZOOM, math.floor(math.log2(res0 / max(coarse_gsd, 1e-9))))),
         "maxzoom": max(0, min(config.MAX_ZOOM, math.ceil(math.log2(res0 / gsd)))),
@@ -426,3 +442,15 @@ async def healthz():
          responses={200: {"description": "disallows /c2t", "content": {"text/plain": {}}}})
 async def robots():
     return FileResponse(_STATIC / "robots.txt", media_type="text/plain")
+
+@app.get("/cogs", tags=["metadata"], summary="Local COGs")
+async def cogs():
+    def scan():
+        if not config.COG_DIR:
+            return []
+        root = os.path.realpath(config.COG_DIR)
+        return sorted(os.path.relpath(os.path.join(d, f), root)
+                      for d, _, fs in os.walk(root) for f in fs
+                      if f.lower().endswith((".tif", ".tiff")))
+    return [{"name": n, "tilejson": f"c2t.tms.json?u={quote(n, safe='')}"}
+            for n in await asyncio.to_thread(scan)]

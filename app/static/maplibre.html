@@ -45,6 +45,19 @@ dd { margin: 0; overflow-wrap: anywhere; }
 .muted { color: var(--mut); }
 aside footer { margin-top: auto; padding-top: 10px; border-top: 1px solid var(--line); color: var(--mut); }
 aside a { color: var(--acc); }
+#local-list, #local-list ul { margin: 0; padding: 0; list-style: none; }
+#local-list { flex: 1; overflow-y: auto; }
+#local-list ul { margin-left: 12px; padding-left: 8px; border-left: 1px solid var(--line); }
+#local-list summary { cursor: pointer; list-style: none; margin: 2px 0; padding: 3px 8px;
+                      border: 1px solid var(--line); border-radius: 5px; background: #f2f4f6; }
+#local-list summary::-webkit-details-marker { display: none; }
+#local-list summary::before { content: "\25B8\00a0"; }
+#local-list details[open] > summary::before { content: "\25BE\00a0"; }
+#local-list summary .n { color: var(--mut); font-size: 12px; margin-left: 4px; }
+#local-list button { display: block; width: 100%; background: none; border: 0; padding: 3px 0;
+                     color: var(--acc); text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+#local-list button:hover { text-decoration: underline; }
+#local-list button.active { color: var(--fg); font-weight: 600; }
 </style>
 </head>
 <body>
@@ -53,7 +66,9 @@ aside a { color: var(--acc); }
 </header>
 
 <form id="loadform">
-  <input id="url" type="url" placeholder="https://example.org/image_cog.tif" required spellcheck="false">
+  <input id="url" type="text" list="cog-names" required spellcheck="false"
+         placeholder="https://example.org/image_cog.tif or a local file name">
+  <datalist id="cog-names"></datalist>
   <button type="submit">Load</button>
 </form>
 
@@ -62,8 +77,8 @@ aside a { color: var(--acc); }
     <select id="format"><option>auto</option><option>png</option><option>jpeg</option><option>webp</option></select></label>
   <label>quality <input id="quality" class="num" type="number" min="1" max="95" value="80"></label>
   <label>size <input id="size" class="num" type="number" min="16" max="1024" step="16"
-         value="512" title="tile edge in pixels, multiple of 16"></label>
-  <label>blackmax <input id="blackmax" class="num" type="text" value="20"
+         value="256" title="tile edge in pixels, multiple of 16"></label>
+  <label>blackmax <input id="blackmax" class="num" type="text" value="0"
          title="near-black pixels become transparent; -1 disables"></label>
   <label hidden><input hidden id="bidx" type="text" placeholder="1,2,3" size="6"></label>
   <label hidden><input hidden id="rescale" type="text" placeholder="min,max" size="10"></label>
@@ -74,6 +89,11 @@ aside a { color: var(--acc); }
 <div id="err" role="alert"></div>
 
 <main>
+  <nav id="local" hidden>
+    <h2>Local COGs</h2>
+    <input id="local-filter" type="search" placeholder="filter…" spellcheck="false">
+    <ul id="local-list"></ul>
+  </nav>
   <div id="map"></div>
   <aside>
     <section id="urls" hidden>
@@ -103,5 +123,6 @@ aside a { color: var(--acc); }
 
 <script src="/static/maplibre-gl.js"></script>
 <script src="/static/maplibre_app.js"></script>
+<script src="/static/cogs_list.js"></script>
 </body>
 </html>

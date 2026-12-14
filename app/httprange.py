@@ -2,6 +2,7 @@ import os
 import re
 import threading
 import time
+import stat
 from concurrent.futures import ThreadPoolExecutor
 from http.client import parse_headers
 from io import BytesIO
@@ -582,23 +583,43 @@ class RangeReader:
 
 
 class LocalReader:
-    """Same byte-range interface for local paths (tests/dev)."""
+    """Même interface que RangeReader, sur un fichier de COG_DIR."""
 
     def __init__(self, path: str):
-        if not os.path.isfile(path):
+        base = os.path.realpath(config.COG_DIR) if config.COG_DIR else None
+        if base is None or os.path.commonpath([os.path.realpath(path), base]) != base:
             raise CogNotFound(path)
-        self._f = open(path, "rb")
-        self._f.seek(0, os.SEEK_END)
-        self._size = self._f.tell()
+        try:
+            self._f = open(path, "rb", buffering=0)
+            st = os.fstat(self._f.fileno())
+        except OSError as e:
+            raise CogNotFound(path) from e
+        if not stat.S_ISREG(st.st_mode):
+            self._f.close()
+            raise CogNotFound(path)
+        self._path, self._size = path, st.st_size
+        self._sig = (st.st_ino, st.st_size, st.st_mtime_ns)
+
+    def changed(self) -> bool:
+        try:
+            st = os.stat(self._path)
+        except OSError:
+            return True
+        return (st.st_ino, st.st_size, st.st_mtime_ns) != self._sig
 
     def size(self) -> int:
         return self._size
 
     def read(self, offset: int, length: int) -> bytes:
-        self._f.seek(offset)
-        return self._f.read(length)
+        try:
+            data = os.pread(self._f.fileno(), length, offset)
+        except ValueError as e:  # fermé par le pool pendant un rendu
+            raise CogChanged("reader closed") from e
+        if len(data) < length and offset + length <= self._size:
+            raise CogChanged("local file truncated")
+        return data
 
-    def prefetch(self, offset: int, length: int):  # seeks are cheap
+    def prefetch(self, offset: int, length: int):
         pass
 
     def read_many(self, spans):
@@ -611,4 +632,4 @@ class LocalReader:
 def open_reader(u: str):
     if u.startswith(("http://", "https://")):
         return RangeReader(u)
-    return LocalReader(u)  # local path accepted for dev/tests only
+    return LocalReader(u)  # u est déjà le chemin canonique (voir main.py)
