@@ -1,5 +1,7 @@
 import asyncio
 import math
+import os
+import re
 from collections import OrderedDict
 from io import BytesIO
 from pathlib import Path
@@ -22,7 +24,6 @@ from .httprange import (CogChanged, CogFetch, CogNotFound, CogRedirect,
 from .security import check_url
 from .tiles import EmptyTile, MissingRescale, web_bbox_lonlat
 
-import os
 from urllib.parse import quote
 from .security import check_url, is_local, resolve_local
 
@@ -443,14 +444,44 @@ async def healthz():
 async def robots():
     return FileResponse(_STATIC / "robots.txt", media_type="text/plain")
 
-@app.get("/cogs", tags=["metadata"], summary="Local COGs")
+def _remote_entries() -> list[dict]:
+    """Entrées de COG_LIST. Une URL refusée par la politique (schéma, hôte non
+    autorisé, adresse privée) n'est pas listée : elle échouerait à l'usage."""
+    if not config.COG_LIST:
+        return []
+    try:
+        with open(config.COG_LIST, encoding="utf-8") as f:
+            lines = f.read().splitlines()
+    except OSError:
+        return []
+    out = []
+    for line in lines:
+        line = re.sub(r"(^|\s)#.*$", "", line).strip()
+        if not line:
+            continue
+        parts = line.split(None, 1)
+        url, label = parts[0], (parts[1].strip() if len(parts) > 1 else "")
+        if not url.startswith(("http://", "https://")):
+            continue
+        try:
+            check_url(url)
+        except ValueError:
+            continue
+        name = label or unquote(urlsplit(url).path.rsplit("/", 1)[-1]) or url
+        out.append({"name": name, "u": url, "source": url,
+                    "tilejson": f"c2t.tms.json?u={quote(url, safe='')}"})
+    return out
+
+@app.get("/cogs", tags=["metadata"], summary="Local and listed COGs")
 async def cogs():
     def scan():
-        if not config.COG_DIR:
-            return []
-        root = os.path.realpath(config.COG_DIR)
-        return sorted(os.path.relpath(os.path.join(d, f), root)
-                      for d, _, fs in os.walk(root) for f in fs
-                      if f.lower().endswith((".tif", ".tiff")))
-    return [{"name": n, "tilejson": f"c2t.tms.json?u={quote(n, safe='')}"}
-            for n in await asyncio.to_thread(scan)]
+        out = []
+        if config.COG_DIR:
+            root = os.path.realpath(config.COG_DIR)
+            names = sorted(os.path.relpath(os.path.join(d, f), root)
+                           for d, _, fs in os.walk(root) for f in fs
+                           if f.lower().endswith((".tif", ".tiff")))
+            out = [{"name": n, "u": n, "source": None,
+                    "tilejson": f"c2t.tms.json?u={quote(n, safe='')}"} for n in names]
+        return out + _remote_entries()
+    return await asyncio.to_thread(scan)

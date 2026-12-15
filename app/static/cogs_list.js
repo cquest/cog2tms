@@ -14,59 +14,78 @@
   const filter = document.getElementById('local-filter');
   const buttons = [], dirs = [];
 
-  // chemins -> arbre {dirs: Map, files: [{name, base}]}
+  // fichiers locaux -> arbre ; URLs distantes -> groupe « Source distante » (en bas)
   const tree = {dirs: new Map(), files: []};
+  const remote = [];
   for (const c of list) {
     const opt = document.createElement('option');
-    opt.value = c.name;
+    opt.value = c.u;
     names.append(opt);
-    const parts = c.name.split('/');
+    if (c.source) { remote.push(c); continue; }
+    const parts = c.u.split('/');
     let node = tree;
     for (const d of parts.slice(0, -1)) {
       if (!node.dirs.has(d)) node.dirs.set(d, {dirs: new Map(), files: []});
       node = node.dirs.get(d);
     }
-    node.files.push({name: c.name, base: parts[parts.length - 1]});
+    node.files.push({u: c.u, base: parts[parts.length - 1]});
   }
 
   const count = (n) => n.files.length + [...n.dirs.values()].reduce((s, d) => s + count(d), 0);
 
+  function makeItem(u, label, source) {
+    const li = document.createElement('li');
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.dataset.name = u;                                  // valeur envoyée à ?u=
+    btn.dataset.search = (label + ' ' + u).toLowerCase();  // le filtre cherche aussi dans l'URL
+    btn.title = source || u;                               // URL complète au survol seulement
+    btn.textContent = label;
+    btn.onclick = () => {
+      input.value = u;
+      mark();
+      form.requestSubmit();
+    };
+    li.append(btn);
+    buttons.push(btn);
+    return li;
+  }
+
+  function group(title, n, fill, open = false) {
+    const li = document.createElement('li');
+    const det = document.createElement('details');
+    const sum = document.createElement('summary');
+    const label = document.createElement('span');
+    label.textContent = title;
+    const cnt = document.createElement('span');
+    cnt.className = 'n';
+    cnt.textContent = `(${n})`;
+    sum.append(label, cnt);
+    const sub = document.createElement('ul');
+    fill(sub);
+    det.append(sum, sub);
+    det.open = open;
+    det.dataset.keep = open ? '1' : '0';
+    li.append(det);
+    dirs.push(det);
+    return li;
+  }
+
   function render(node, ul) {
     for (const [dir, child] of [...node.dirs].sort((a, b) => a[0].localeCompare(b[0]))) {
-      const li = document.createElement('li');
-      const det = document.createElement('details');
-      const sum = document.createElement('summary');
-      const label = document.createElement('span');
-      label.textContent = dir;
-      const n = document.createElement('span');
-      n.className = 'n';
-      n.textContent = `(${count(child)})`;
-      sum.append(label, n);
-      const sub = document.createElement('ul');
-      render(child, sub);
-      det.append(sum, sub);
-      li.append(det);
-      ul.append(li);
-      dirs.push(det);
+      ul.append(group(dir, count(child), (sub) => render(child, sub)));
     }
     for (const f of node.files.sort((a, b) => a.base.localeCompare(b.base))) {
-      const li = document.createElement('li');
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.textContent = f.base;
-      btn.title = f.name;
-      btn.dataset.name = f.name;
-      btn.onclick = () => {
-        input.value = f.name;
-        mark();
-        form.requestSubmit();
-      };
-      li.append(btn);
-      ul.append(li);
-      buttons.push(btn);
+      ul.append(makeItem(f.u, f.base, null));
     }
   }
-  render(tree, root);
+
+  render(tree, root);                       // COG locaux d'abord…
+  if (remote.length) {                      // …« Source distante » tout en bas
+    root.append(group('Source distante', remote.length, (sub) => {
+      for (const c of remote) sub.append(makeItem(c.u, c.name, c.source));
+    }, count(tree) === 0));                 // ouvert seulement s'il n'y a rien d'autre
+  }
 
   // met en évidence le COG courant et déplie son chemin
   function mark() {
@@ -84,13 +103,11 @@
 
   filter.addEventListener('input', () => {
     const q = filter.value.trim().toLowerCase();
-    for (const b of buttons) {
-      b.parentElement.hidden = !!q && !b.dataset.name.toLowerCase().includes(q);
-    }
+    for (const b of buttons) b.parentElement.hidden = !!q && !b.dataset.search.includes(q);
     for (const d of dirs) {
       const any = [...d.querySelectorAll('button')].some((b) => !b.parentElement.hidden);
-      d.parentElement.hidden = !any;   // le <li> du dossier
-      d.open = !!q && any;
+      d.parentElement.hidden = !any;
+      d.open = q ? any : d.dataset.keep === '1';
     }
     if (!q) mark();
   });

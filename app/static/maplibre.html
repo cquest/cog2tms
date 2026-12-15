@@ -45,6 +45,10 @@ dd { margin: 0; overflow-wrap: anywhere; }
 .muted { color: var(--mut); }
 aside footer { margin-top: auto; padding-top: 10px; border-top: 1px solid var(--line); color: var(--mut); }
 aside a { color: var(--acc); }
+#local { width: 260px; flex: none; display: flex; flex-direction: column; min-height: 0;
+         padding: 10px 14px; border-right: 1px solid var(--line); }
+#local[hidden] { display: none; }
+#local input { width: 100%; margin-bottom: 8px; }
 #local-list, #local-list ul { margin: 0; padding: 0; list-style: none; }
 #local-list { flex: 1; overflow-y: auto; }
 #local-list ul { margin-left: 12px; padding-left: 8px; border-left: 1px solid var(--line); }

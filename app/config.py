@@ -1,6 +1,7 @@
 import os
 
-COG_DIR = os.path.expanduser(os.environ.get("COG_DIR", ""))  # vide = lecture locale désactivée
+COG_DIR = os.path.expanduser(os.environ.get("COG_DIR", ""))    # vide = COG locaux désactivés
+COG_LIST = os.path.expanduser(os.environ.get("COG_LIST", ""))  # vide = pas de liste d'URL distantes
 
 MAX_ZOOM = int(os.getenv("MAX_ZOOM", "24"))
 READER_TTL = float(os.getenv("READER_TTL", "600"))
