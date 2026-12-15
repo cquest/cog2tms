@@ -1,5 +1,8 @@
 import os
 
+COG_DIR = os.path.expanduser(os.environ.get("COG_DIR", ""))    # vide = COG locaux désactivés
+COG_LIST = os.path.expanduser(os.environ.get("COG_LIST", ""))  # vide = pas de liste d'URL distantes
+
 MAX_ZOOM = int(os.getenv("MAX_ZOOM", "24"))
 READER_TTL = float(os.getenv("READER_TTL", "600"))
 POOL_SIZE = int(os.getenv("POOL_SIZE", "64"))
@@ -57,7 +60,7 @@ MULTIRANGE = os.getenv("MULTIRANGE", "1") == "1"
 # pixels whose brightest band is <= this are treated as no-coverage (near-black
 # fringes of unmasked orthophotos); -1 disables, overridable per request with
 # &blackmax=
-BLACKMAX = int(os.getenv("BLACKMAX", "20"))
+BLACKMAX = int(os.getenv("BLACKMAX", "0"))
 
 # unsharp-mask strength (0-1) compensating overview averaging: applied only to
 # tiles built from an overview level, never at full resolution, and never next
